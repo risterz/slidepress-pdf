@@ -32,4 +32,8 @@ npm run dev
 - `npm test` — Run Vitest unit test suite
 - `npm run build` — Type-check with TypeScript and build production bundle (`dist/`)
 - `npm run gen:sample` — Regenerate `public/sample-deck.pptx`
-- `npm run deploy` — Build and deploy to Cloudflare Workers Static Assets via `wrangler deploy`
+- `npm run deploy` — Build and deploy manually via `wrangler deploy`
+
+## Deployment
+
+Connected to **Cloudflare Workers Builds** on `main` (`npm run build` → `npx wrangler deploy`). Every push to `main` automatically builds and deploys to https://slidepress-pdf.harisharraz02.workers.dev.
