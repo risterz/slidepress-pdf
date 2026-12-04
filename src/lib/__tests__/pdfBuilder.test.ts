@@ -5,6 +5,8 @@ import {
   buildBatchZip,
   buildMergedPdf,
   buildPdfFromFrames,
+  formatSpeakerNotesText,
+  normalizePdfFilename,
   resolveEffectivePageSpec,
   sanitizeWinAnsi,
 } from '../pdfBuilder';
@@ -69,6 +71,35 @@ describe('sanitizeWinAnsi', () => {
       expect(code === 10 || (code >= 32 && code <= 255)).toBe(true);
     }
   });
+
+  it('normalizes NFD accented Latin characters to NFC so they survive WinAnsi filtering', () => {
+    const nfd = 'Cafe\u0301 re\u0301sume\u0301';
+    expect(sanitizeWinAnsi(nfd)).toBe('Caf\u00e9 r\u00e9sum\u00e9');
+  });
+
+  it('distinguishes empty notes from non-WinAnsi-only notes instead of claiming no notes exist', () => {
+    expect(formatSpeakerNotesText('')).toEqual({
+      text: 'No speaker notes on this slide.',
+      isPlaceholder: true,
+    });
+    expect(formatSpeakerNotesText('日本語メモ 🚀')).toEqual({
+      text: '[Speaker notes contain characters unsupported by standard PDF fonts.]',
+      isPlaceholder: true,
+    });
+    expect(formatSpeakerNotesText('Real note')).toEqual({
+      text: 'Real note',
+      isPlaceholder: false,
+    });
+  });
+});
+
+describe('normalizePdfFilename', () => {
+  it('prevents double .pdf.pdf extensions when pasting filenames', () => {
+    expect(normalizePdfFilename('deck.pdf')).toBe('deck.pdf');
+    expect(normalizePdfFilename('deck.pdf.pdf')).toBe('deck.pdf');
+    expect(normalizePdfFilename('My Deck')).toBe('My Deck.pdf');
+    expect(normalizePdfFilename('   ')).toBe('');
+  });
 });
 
 describe('resolveEffectivePageSpec', () => {
@@ -90,6 +121,15 @@ describe('resolveEffectivePageSpec', () => {
     expect(notesSpec.pageWidth).toBeCloseTo(595.28, 1);
     expect(notesSpec.pageHeight).toBeCloseTo(841.89, 1);
     expect(notesSpec.showNotes).toBe(true);
+  });
+
+  it('reserves footer space or uses pill footer when margins are disabled on standard paper with slide numbers', () => {
+    const spec = resolveEffectivePageSpec(
+      { ...baseSettings, pageSize: 'a4', includeMargins: false, includeSlideNumbers: true },
+      720,
+      540,
+    );
+    expect(spec.usePillFooter).toBe(true);
   });
 });
 

@@ -14,6 +14,7 @@ export interface EffectivePageSpec {
   effectiveSlidesPerPage: SlidesPerPage;
   showNotes: boolean;
   isExactSlide: boolean;
+  usePillFooter: boolean;
 }
 
 const CHAR_REPLACEMENTS: Record<string, string> = {
@@ -39,7 +40,7 @@ const CHAR_REPLACEMENTS: Record<string, string> = {
 };
 
 export function sanitizeWinAnsi(text: string): string {
-  const normalized = text.replace(/\r\n?/g, '\n').replace(/\t/g, '  ');
+  const normalized = text.normalize('NFC').replace(/\r\n?/g, '\n').replace(/\t/g, '  ');
   let out = '';
   for (const ch of normalized) {
     if (ch in CHAR_REPLACEMENTS) {
@@ -52,6 +53,25 @@ export function sanitizeWinAnsi(text: string): string {
     }
   }
   return out.replace(/[ ]{3,}/g, '  ').trim();
+}
+
+export function formatSpeakerNotesText(rawNote: string): { text: string; isPlaceholder: boolean } {
+  if (!rawNote.trim()) {
+    return { text: 'No speaker notes on this slide.', isPlaceholder: true };
+  }
+  const cleanNote = sanitizeWinAnsi(rawNote);
+  if (!cleanNote) {
+    return {
+      text: '[Speaker notes contain characters unsupported by standard PDF fonts.]',
+      isPlaceholder: true,
+    };
+  }
+  return { text: cleanNote, isPlaceholder: false };
+}
+
+export function normalizePdfFilename(rawInput: string): string {
+  const stem = rawInput.trim().replace(/(?:\.pdf)+$/i, '').trim();
+  return stem ? `${stem}.pdf` : '';
 }
 
 export function resolveEffectivePageSpec(
@@ -74,6 +94,7 @@ export function resolveEffectivePageSpec(
       effectiveSlidesPerPage: 1,
       showNotes: false,
       isExactSlide: true,
+      usePillFooter: margin === 0,
     };
   }
 
@@ -104,6 +125,7 @@ export function resolveEffectivePageSpec(
     effectiveSlidesPerPage,
     showNotes,
     isExactSlide: false,
+    usePillFooter: margin === 0,
   };
 }
 
@@ -183,11 +205,11 @@ function drawFooterNumber(
   font: PDFFont,
   pageWidth: number,
   margin: number,
-  isExactSlide: boolean,
+  usePillFooter: boolean,
 ): void {
   const fontSize = 8.5;
   const textWidth = font.widthOfTextAtSize(text, fontSize);
-  if (isExactSlide && margin === 0) {
+  if (usePillFooter) {
     const padX = 7;
     const padY = 4;
     const boxW = textWidth + padX * 2;
@@ -295,11 +317,10 @@ async function appendDeckToPdf(
       });
 
       const rawNote = frame.note ?? metadata.notes[frame.slideIndex] ?? '';
-      const cleanNote = sanitizeWinAnsi(rawNote);
-      const bodyText = cleanNote || 'No speaker notes on this slide.';
+      const formattedNote = formatSpeakerNotesText(rawNote);
       const noteFontSize = 10;
       const lineHeight = 14.5;
-      const wrapped = wrapText(bodyText, regularFont, noteFontSize, usableW);
+      const wrapped = wrapText(formattedNote.text, regularFont, noteFontSize, usableW);
 
       let cursorY = dividerY - 34;
       const minY = usableY + 4;
@@ -315,7 +336,7 @@ async function appendDeckToPdf(
             y: cursorY,
             size: noteFontSize,
             font: regularFont,
-            color: cleanNote ? rgb(0.14, 0.14, 0.16) : rgb(0.55, 0.55, 0.58),
+            color: formattedNote.isPlaceholder ? rgb(0.55, 0.55, 0.58) : rgb(0.14, 0.14, 0.16),
           });
         }
         cursorY -= lineHeight;
@@ -384,7 +405,7 @@ async function appendDeckToPdf(
         perPage === 1 && chunk[0]
           ? `Slide ${chunk[0].slideIndex + 1} / ${metadata.slideCount}`
           : `Page ${pageIdx + 1} / ${totalDeckPages}`;
-      drawFooterNumber(page, label, regularFont, spec.pageWidth, spec.margin, spec.isExactSlide);
+      drawFooterNumber(page, label, regularFont, spec.pageWidth, spec.margin, spec.usePillFooter);
     }
   }
 

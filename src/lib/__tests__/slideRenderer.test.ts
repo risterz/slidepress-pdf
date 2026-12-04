@@ -22,14 +22,25 @@ const mockMetadata: PptxMetadata = {
 function createFakeCanvas() {
   const fillRect = vi.fn();
   const clearRect = vi.fn();
+  const save = vi.fn();
+  const restore = vi.fn();
+  const operations: string[] = [];
   const ctx = {
     fillStyle: '#000',
-    fillRect,
+    globalCompositeOperation: 'source-over',
+    save,
+    restore,
+    fillRect: vi.fn((...args: unknown[]) => {
+      operations.push(`fillRect:${ctx.globalCompositeOperation}:${ctx.fillStyle}`);
+      fillRect(...args);
+    }),
     clearRect,
   };
+  const style = { width: '', height: '' };
   const canvas = {
     width: 0,
     height: 0,
+    style,
     getContext: vi.fn(() => ctx),
     toDataURL: vi.fn(() => 'data:image/jpeg;base64,ZmFrZQ=='),
     toBlob: vi.fn((cb: (blob: Blob | null) => void, mime?: string) => {
@@ -37,7 +48,7 @@ function createFakeCanvas() {
       cb(new Blob([bytes], { type: mime ?? 'image/jpeg' }));
     }),
   } as unknown as HTMLCanvasElement;
-  return { canvas, ctx, fillRect };
+  return { canvas, ctx, fillRect, style, operations };
 }
 
 describe('computeCanvasSize', () => {
@@ -104,5 +115,74 @@ describe('SlideRenderSession cancellation and disposal', () => {
     expect(canvas.height).toBe(0);
 
     await expect(session.renderThumbnail(0)).rejects.toThrow(/disposed/i);
+  });
+
+  it('resets canvas.style dimensions so pptxviewjs does not clamp exports to 480px and composites white backdrop after renderSlide', async () => {
+    const { canvas, style, operations } = createFakeCanvas();
+    const viewer: ViewerLike = {
+      renderSlide: vi.fn(async (_idx, target) => {
+        const c = target as HTMLCanvasElement;
+        // Simulate pptxviewjs DrawingDocument.init clamping canvas.width when style.width is already set
+        if (c.style.width) {
+          c.width = Number.parseInt(c.style.width, 10);
+          c.height = Number.parseInt(c.style.height, 10);
+        } else {
+          c.style.width = `${c.width}px`;
+          c.style.height = `${c.height}px`;
+        }
+        operations.push('renderSlide');
+      }),
+      destroy: vi.fn(),
+    };
+    const session = SlideRenderSession.fromDepsForTests(viewer, canvas, mockMetadata);
+
+    await session.renderThumbnail(0, 480);
+    expect(style.width).toBe('480px');
+
+    const frame = await session.renderExportFrame(0, 'lossless');
+    expect(frame.width).toBe(2560);
+    expect(frame.height).toBe(1440);
+    expect(canvas.width).toBe(2560);
+    expect(canvas.height).toBe(1440);
+
+    // JPEG export should composite white behind slide AFTER renderSlide via destination-over
+    operations.length = 0;
+    await session.renderExportFrame(0, 'balanced');
+    const renderIdx = operations.indexOf('renderSlide');
+    const compositeIdx = operations.findIndex((op) => op.startsWith('fillRect:destination-over'));
+    expect(renderIdx).toBeGreaterThanOrEqual(0);
+    expect(compositeIdx).toBeGreaterThan(renderIdx);
+  });
+
+  it('serializes renders across distinct sessions and clears processor caches and matching globals on dispose', async () => {
+    const { canvas: c1 } = createFakeCanvas();
+    const { canvas: c2 } = createFakeCanvas();
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    const clearCaches = vi.fn();
+    const fakeProcessor = { clearCaches };
+
+    const makeViewer = (): ViewerLike => ({
+      processor: fakeProcessor,
+      renderSlide: vi.fn(async () => {
+        inFlight += 1;
+        maxConcurrent = Math.max(maxConcurrent, inFlight);
+        await new Promise((r) => setTimeout(r, 20));
+        inFlight -= 1;
+      }),
+      destroy: vi.fn(),
+    });
+
+    const s1 = SlideRenderSession.fromDepsForTests(makeViewer(), c1, mockMetadata);
+    const s2 = SlideRenderSession.fromDepsForTests(makeViewer(), c2, mockMetadata);
+
+    (window as unknown as Record<string, unknown>).currentProcessor = { processor: fakeProcessor };
+    await Promise.all([s1.renderThumbnail(0, 480), s2.renderThumbnail(0, 480)]);
+    expect(maxConcurrent).toBe(1);
+
+    s1.dispose();
+    expect(clearCaches).toHaveBeenCalledTimes(1);
+    expect((window as unknown as Record<string, unknown>).currentProcessor).toBeUndefined();
+    s2.dispose();
   });
 });

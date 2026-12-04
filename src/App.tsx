@@ -59,6 +59,7 @@ export function App() {
   const [batchMode, setBatchMode] = useState<BatchMode>('merged');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoadingSample, setIsLoadingSample] = useState(false);
+  const [isIngesting, setIsIngesting] = useState(false);
   const [lightboxPos, setLightboxPos] = useState<number | null>(null);
   const [progress, setProgress] = useState<ConversionProgress | null>(null);
   const [result, setResult] = useState<ConversionResult | null>(null);
@@ -67,6 +68,7 @@ export function App() {
   const thumbAbortRef = useRef<Map<string, AbortController>>(new Map());
   const convertAbortRef = useRef<AbortController | null>(null);
   const lastResultUrlRef = useRef<string | null>(null);
+  const workspaceGenRef = useRef(0);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -143,49 +145,64 @@ export function App() {
 
   const ingestFiles = useCallback(
     async (files: File[]) => {
+      const gen = workspaceGenRef.current;
+      setIsIngesting(true);
       setErrorMessage(null);
       const errors: string[] = [];
       let firstAddedId: string | null = null;
 
-      for (const file of files) {
-        try {
-          const buffer = await file.arrayBuffer();
-          const metadata = await inspectPptx(buffer, file.name);
-          const session = await SlideRenderSession.create(buffer, metadata);
+      try {
+        for (const file of files) {
+          if (workspaceGenRef.current !== gen) return;
+          try {
+            const buffer = await file.arrayBuffer();
+            const metadata = await inspectPptx(buffer, file.name);
+            const session = await SlideRenderSession.create(buffer, metadata);
 
-          const id =
-            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-              ? crypto.randomUUID()
-              : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+            if (workspaceGenRef.current !== gen) {
+              session.dispose();
+              return;
+            }
 
-          sessionsRef.current.set(id, session);
+            const id =
+              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                ? crypto.randomUUID()
+                : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
-          const slideOrder = Array.from({ length: metadata.slideCount }, (_, idx) => idx);
-          const newDeck: DeckItem = {
-            id,
-            file,
-            buffer,
-            metadata,
-            slideOrder,
-            selectedSlides: new Set(slideOrder),
-            thumbnails: {},
-            status: 'ready',
-          };
+            sessionsRef.current.set(id, session);
 
-          if (!firstAddedId) firstAddedId = id;
-          setDecks((prev) => [...prev, newDeck]);
-          startThumbnailStream(id, session, metadata.slideCount);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : `Could not open "${file.name}".`;
-          errors.push(msg);
+            const slideOrder = Array.from({ length: metadata.slideCount }, (_, idx) => idx);
+            const newDeck: DeckItem = {
+              id,
+              file,
+              buffer,
+              metadata,
+              slideOrder,
+              selectedSlides: new Set(slideOrder),
+              thumbnails: {},
+              status: 'ready',
+            };
+
+            if (!firstAddedId) firstAddedId = id;
+            setDecks((prev) => [...prev, newDeck]);
+            startThumbnailStream(id, session, metadata.slideCount);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : `Could not open "${file.name}".`;
+            errors.push(msg);
+          }
         }
-      }
 
-      if (firstAddedId) {
-        setActiveDeckId(firstAddedId);
-      }
-      if (errors.length > 0) {
-        setErrorMessage(errors.join(' '));
+        if (workspaceGenRef.current !== gen) return;
+        if (firstAddedId) {
+          setActiveDeckId(firstAddedId);
+        }
+        if (errors.length > 0) {
+          setErrorMessage(errors.join(' '));
+        }
+      } finally {
+        if (workspaceGenRef.current === gen) {
+          setIsIngesting(false);
+        }
       }
     },
     [startThumbnailStream],
@@ -227,12 +244,17 @@ export function App() {
   );
 
   const handleClearAll = useCallback(() => {
+    workspaceGenRef.current += 1;
+    convertAbortRef.current?.abort();
     for (const deck of decks) {
       disposeDeckResources(deck.id);
     }
     setDecks([]);
     setActiveDeckId(null);
     setLightboxPos(null);
+    setProgress(null);
+    setResult(null);
+    setIsIngesting(false);
     setErrorMessage(null);
   }, [decks, disposeDeckResources]);
 
@@ -307,13 +329,12 @@ export function App() {
   }, [updateActiveDeck]);
 
   const renderHighRes = useCallback(
-    async (slideIndex: number, signal: AbortSignal): Promise<string> => {
-      if (!activeDeck) throw new Error('No active deck');
-      const session = sessionsRef.current.get(activeDeck.id);
+    async (deckId: string, slideIndex: number, signal: AbortSignal): Promise<string> => {
+      const session = sessionsRef.current.get(deckId);
       if (!session) throw new Error('Render session unavailable');
       return session.renderThumbnail(slideIndex, 1440, signal);
     },
-    [activeDeck],
+    [],
   );
 
   const publishResult = useCallback(
@@ -426,6 +447,9 @@ export function App() {
             only.deck.metadata,
             { ...settings, filename: outName },
           );
+          if (controller.signal.aborted) {
+            throw new DOMException('Export cancelled', 'AbortError');
+          }
           setProgress(null);
           publishResult(bytes, outName, pageCount, startedAt, 'pdf');
         } else if (mode === 'merged') {
@@ -434,12 +458,18 @@ export function App() {
             renderedDecks.map((d) => ({ frames: d.frames, metadata: d.deck.metadata })),
             { ...settings, filename: outName },
           );
+          if (controller.signal.aborted) {
+            throw new DOMException('Export cancelled', 'AbortError');
+          }
           setProgress(null);
           publishResult(bytes, outName, pageCount, startedAt, 'pdf');
         } else {
           const entries: Array<{ filename: string; bytes: Uint8Array }> = [];
           let totalPages = 0;
           for (const item of renderedDecks) {
+            if (controller.signal.aborted) {
+              throw new DOMException('Export cancelled', 'AbortError');
+            }
             const pdfName = defaultPdfName(item.deck.metadata.fileName);
             const built = await buildPdfFromFrames(item.frames, item.deck.metadata, {
               ...settings,
@@ -448,7 +478,13 @@ export function App() {
             entries.push({ filename: pdfName, bytes: built.bytes });
             totalPages += built.pageCount;
           }
+          if (controller.signal.aborted) {
+            throw new DOMException('Export cancelled', 'AbortError');
+          }
           const zipBytes = await buildBatchZip(entries);
+          if (controller.signal.aborted) {
+            throw new DOMException('Export cancelled', 'AbortError');
+          }
           setProgress(null);
           publishResult(zipBytes, 'SlidePress-Batch-PDFs.zip', totalPages, startedAt, 'zip');
         }
@@ -486,6 +522,7 @@ export function App() {
             onFilesSelected={ingestFiles}
             onLoadSample={handleLoadSample}
             isLoadingSample={isLoadingSample}
+            isIngesting={isIngesting}
             errorMessage={errorMessage}
             onDismissError={() => setErrorMessage(null)}
           />

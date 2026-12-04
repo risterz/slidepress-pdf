@@ -37,6 +37,10 @@ export const QUALITY_CONFIG: Record<QualityPreset, QualityPresetConfig> = {
 };
 
 export interface ViewerLike {
+  processor?: {
+    clearCaches?: () => void;
+    zip?: unknown;
+  } | null;
   renderSlide(
     slideIndex: number,
     canvas?: HTMLCanvasElement | null,
@@ -44,6 +48,19 @@ export interface ViewerLike {
   ): Promise<unknown>;
   destroy(): void;
   _exposeGlobalsForCharts?: () => void;
+}
+
+// Module-level mutex prevents concurrent multi-deck renders from colliding on
+// pptxviewjs's global window.currentProcessor / window.currentZipData chart hooks.
+let sharedRenderQueue: Promise<void> = Promise.resolve();
+
+function runOnSharedQueue<T>(task: () => Promise<T>): Promise<T> {
+  const next = sharedRenderQueue.then(task);
+  sharedRenderQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
 }
 
 export function computeCanvasSize(
@@ -158,7 +175,6 @@ export class SlideRenderSession {
   private readonly canvas: HTMLCanvasElement;
   private readonly metadata: PptxMetadata;
   private disposed = false;
-  private queue: Promise<void> = Promise.resolve();
 
   private constructor(
     viewer: ViewerLike,
@@ -174,21 +190,23 @@ export class SlideRenderSession {
     registerBrowserGlobals();
     await ensureSlideFontsLoaded();
 
-    const canvas = document.createElement('canvas');
-    const initial = computeCanvasSize(metadata.aspectRatio, 960);
-    canvas.width = initial.width;
-    canvas.height = initial.height;
+    return runOnSharedQueue(async () => {
+      const canvas = document.createElement('canvas');
+      const initial = computeCanvasSize(metadata.aspectRatio, 960);
+      canvas.width = initial.width;
+      canvas.height = initial.height;
 
-    const viewer = new PPTXViewer({
-      canvas,
-      backgroundColor: '#ffffff',
-      slideSizeMode: 'fit',
-      autoExposeGlobals: true,
-      autoChartRerenderDelayMs: 0,
+      const viewer = new PPTXViewer({
+        canvas,
+        backgroundColor: '#ffffff',
+        slideSizeMode: 'fit',
+        autoExposeGlobals: true,
+        autoChartRerenderDelayMs: 0,
+      });
+
+      await viewer.loadFile(buffer);
+      return new SlideRenderSession(viewer as unknown as ViewerLike, canvas, metadata);
     });
-
-    await viewer.loadFile(buffer);
-    return new SlideRenderSession(viewer as unknown as ViewerLike, canvas, metadata);
   }
 
   static fromDepsForTests(
@@ -206,33 +224,30 @@ export class SlideRenderSession {
     if (this.disposed) {
       return Promise.reject(new Error('SlideRenderSession has been disposed.'));
     }
-    const next = this.queue.then(async () => {
+    return runOnSharedQueue(async () => {
       assertActive(this.disposed, signal);
       return task();
     });
-    this.queue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
   }
 
   private async paintSlide(
     slideIndex: number,
     targetWidth: number,
+    compositeWhiteBackdrop: boolean,
     signal?: AbortSignal,
   ): Promise<{ width: number; height: number }> {
     assertActive(this.disposed, signal);
     const { width, height } = computeCanvasSize(this.metadata.aspectRatio, targetWidth);
+
+    // Clear inline CSS size written by pptxviewjs DrawingDocument.init on earlier renders,
+    // otherwise pptxviewjs clamps canvas.width back down to the previous logical size (e.g. 480px).
+    if (this.canvas.style) {
+      this.canvas.style.width = '';
+      this.canvas.style.height = '';
+    }
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
-    }
-
-    const ctx = this.canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, width, height);
     }
 
     try {
@@ -243,12 +258,25 @@ export class SlideRenderSession {
 
     await this.viewer.renderSlide(slideIndex, this.canvas, { quality: 'high' });
     assertActive(this.disposed, signal);
-    return { width, height };
+
+    if (compositeWhiteBackdrop) {
+      const ctx = this.canvas.getContext('2d');
+      if (ctx) {
+        if (typeof ctx.save === 'function') ctx.save();
+        if (typeof ctx.setTransform === 'function') ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'destination-over';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        if (typeof ctx.restore === 'function') ctx.restore();
+      }
+    }
+
+    return { width: this.canvas.width, height: this.canvas.height };
   }
 
   renderThumbnail(slideIndex: number, width = 480, signal?: AbortSignal): Promise<string> {
     return this.enqueue(async () => {
-      await this.paintSlide(slideIndex, width, signal);
+      await this.paintSlide(slideIndex, width, true, signal);
       const dataUrl = this.canvas.toDataURL('image/jpeg', 0.86);
       await yieldToMainThread();
       assertActive(this.disposed, signal);
@@ -263,7 +291,12 @@ export class SlideRenderSession {
   ): Promise<RenderedFrame> {
     const preset = QUALITY_CONFIG[quality];
     return this.enqueue(async () => {
-      const { width, height } = await this.paintSlide(slideIndex, preset.width, signal);
+      const { width, height } = await this.paintSlide(
+        slideIndex,
+        preset.width,
+        preset.mime === 'image/jpeg',
+        signal,
+      );
       const bytes = await canvasToBytes(this.canvas, preset.mime, preset.jpegQuality);
       await yieldToMainThread();
       assertActive(this.disposed, signal);
@@ -281,10 +314,28 @@ export class SlideRenderSession {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    const proc = this.viewer.processor;
+    try {
+      proc?.clearCaches?.();
+    } catch {
+      // Ignore optional cache cleanup failure
+    }
+    if (typeof window !== 'undefined' && proc) {
+      const win = window as unknown as Record<string, unknown>;
+      const current = win.currentProcessor as { processor?: unknown } | undefined;
+      if (current && current.processor === proc) {
+        delete win.currentProcessor;
+        delete win.currentZipData;
+      }
+    }
     try {
       this.viewer.destroy();
     } catch {
       // Ignore cleanup errors on already-destroyed viewer
+    }
+    if (this.canvas.style) {
+      this.canvas.style.width = '';
+      this.canvas.style.height = '';
     }
     this.canvas.width = 0;
     this.canvas.height = 0;

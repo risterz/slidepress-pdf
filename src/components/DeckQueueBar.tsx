@@ -26,14 +26,14 @@ export function DeckQueueBar({
 
   return (
     <div className="studio-card rounded-xl p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           {decks.map((deck) => {
             const isActive = deck.id === activeDeckId;
             return (
               <div
                 key={deck.id}
-                className={`group flex max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
+                className={`group flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors sm:w-auto sm:max-w-full ${
                   isActive
                     ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--ink-primary)]'
                     : 'border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -42,7 +42,7 @@ export function DeckQueueBar({
                 <button
                   type="button"
                   onClick={() => onSelectDeck(deck.id)}
-                  className="flex min-w-0 items-center gap-2 text-left cursor-pointer"
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
                 >
                   <FileText
                     className={`h-4 w-4 shrink-0 ${
@@ -50,7 +50,7 @@ export function DeckQueueBar({
                     }`}
                     aria-hidden="true"
                   />
-                  <span className="max-w-[160px] truncate font-semibold sm:max-w-[220px]">
+                  <span className="min-w-0 flex-1 truncate font-semibold sm:max-w-[200px]">
                     {deck.metadata.fileName}
                   </span>
                   <span className="font-mono-tabular shrink-0 rounded bg-[var(--surface-card)] px-1.5 py-0.5 text-[11px] text-[var(--ink-muted)]">
@@ -62,7 +62,7 @@ export function DeckQueueBar({
                   disabled={disabled}
                   onClick={() => onRemoveDeck(deck.id)}
                   aria-label={`Remove ${deck.metadata.fileName}`}
-                  className="ml-0.5 rounded p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)] disabled:opacity-40 cursor-pointer"
+                  className="shrink-0 rounded p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)] disabled:opacity-40 cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -71,7 +71,7 @@ export function DeckQueueBar({
           })}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center justify-end gap-2">
           <input
             ref={inputRef}
             type="file"

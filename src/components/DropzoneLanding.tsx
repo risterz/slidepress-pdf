@@ -16,6 +16,7 @@ interface DropzoneLandingProps {
   onFilesSelected: (files: File[]) => void;
   onLoadSample: () => void;
   isLoadingSample: boolean;
+  isIngesting: boolean;
   errorMessage: string | null;
   onDismissError: () => void;
 }
@@ -24,6 +25,7 @@ export function DropzoneLanding({
   onFilesSelected,
   onLoadSample,
   isLoadingSample,
+  isIngesting,
   errorMessage,
   onDismissError,
 }: DropzoneLandingProps) {
@@ -116,17 +118,22 @@ export function DropzoneLanding({
         <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <button
             type="button"
+            disabled={isIngesting || isLoadingSample}
             onClick={() => inputRef.current?.click()}
-            className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] sm:w-auto cursor-pointer"
+            className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60 sm:w-auto cursor-pointer"
           >
-            <Upload className="h-4 w-4" aria-hidden="true" />
-            Select .pptx Files
+            {isIngesting && !isLoadingSample ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Upload className="h-4 w-4" aria-hidden="true" />
+            )}
+            {isIngesting && !isLoadingSample ? 'Opening Presentation...' : 'Select .pptx Files'}
           </button>
 
           <button
             type="button"
             onClick={onLoadSample}
-            disabled={isLoadingSample}
+            disabled={isLoadingSample || isIngesting}
             className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-5 py-2.5 text-sm font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-muted)] disabled:opacity-60 sm:w-auto cursor-pointer"
           >
             {isLoadingSample ? (

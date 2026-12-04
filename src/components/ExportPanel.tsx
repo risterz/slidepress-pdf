@@ -8,7 +8,7 @@ import type {
   QualityPreset,
   SlidesPerPage,
 } from '../types';
-import { resolveEffectivePageSpec } from '../lib/pdfBuilder';
+import { normalizePdfFilename, resolveEffectivePageSpec } from '../lib/pdfBuilder';
 import { QUALITY_CONFIG } from '../lib/slideRenderer';
 
 interface ExportPanelProps {
@@ -83,10 +83,9 @@ export function ExportPanel({
             <input
               id="pdf-filename"
               type="text"
-              value={settings.filename.replace(/\.pdf$/i, '')}
+              value={settings.filename.replace(/(?:\.pdf)+$/i, '')}
               onChange={(e) => {
-                const raw = e.target.value;
-                onChange({ filename: raw ? `${raw}.pdf` : '' });
+                onChange({ filename: normalizePdfFilename(e.target.value) });
               }}
               placeholder="presentation"
               className="min-h-10 w-full bg-transparent px-3 py-2 text-sm text-[var(--ink-primary)] focus:outline-none"

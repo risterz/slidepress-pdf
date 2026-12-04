@@ -8,7 +8,7 @@ interface SlideLightboxProps {
   onChangePosition: (nextPosition: number) => void;
   onToggleSlide: (slideIndex: number) => void;
   onClose: () => void;
-  renderHighRes: (slideIndex: number, signal: AbortSignal) => Promise<string>;
+  renderHighRes: (deckId: string, slideIndex: number, signal: AbortSignal) => Promise<string>;
 }
 
 export function SlideLightbox({
@@ -32,7 +32,7 @@ export function SlideLightbox({
     setHighResSrc(null);
     setLoading(true);
 
-    renderHighRes(slideIndex, controller.signal)
+    renderHighRes(deck.id, slideIndex, controller.signal)
       .then((src) => {
         if (!controller.signal.aborted) {
           setHighResSrc(src);
@@ -48,7 +48,7 @@ export function SlideLightbox({
     return () => {
       controller.abort();
     };
-  }, [slideIndex, renderHighRes]);
+  }, [deck.id, slideIndex, renderHighRes]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {

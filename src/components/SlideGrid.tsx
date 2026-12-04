@@ -149,51 +149,21 @@ export function SlideGrid({
                   : 'border-[var(--border-hairline)] bg-[var(--surface-card)] opacity-60 hover:opacity-90'
               } slide-paper-shadow`}
             >
-              <div
-                className="relative w-full overflow-hidden bg-white"
-                style={{ aspectRatio: `${deck.metadata.aspectRatio}` }}
-              >
-                {thumb ? (
-                  <img
-                    src={thumb}
-                    alt={`Slide ${slideIndex + 1} preview`}
-                    className="h-full w-full object-contain"
-                    loading="lazy"
-                  />
-                ) : (
-                  <div className="skeleton-shimmer flex h-full w-full items-center justify-center">
-                    <span className="font-mono-tabular text-xs font-medium text-[var(--ink-muted)]">
-                      Rendering slide {slideIndex + 1}...
-                    </span>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => onToggleSlide(slideIndex)}
-                  aria-pressed={isSelected}
-                  aria-label={`${isSelected ? 'Deselect' : 'Select'} slide ${slideIndex + 1}`}
-                  className={`absolute top-2.5 left-2.5 flex h-7 w-7 items-center justify-center rounded-md border transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white shadow-xs'
-                      : 'border-black/25 bg-white/90 text-transparent hover:border-black/50'
-                  }`}
-                >
-                  <Check className="h-4 w-4 stroke-[2.75]" aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onOpenLightbox(orderPos)}
-                  aria-label={`Inspect slide ${slideIndex + 1} full screen`}
-                  className="absolute top-2.5 right-2.5 flex h-8 w-8 items-center justify-center rounded-md border border-black/15 bg-white/90 text-zinc-800 opacity-90 shadow-xs transition-opacity hover:bg-white sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 cursor-pointer"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-3 py-2">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-1.5">
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onToggleSlide(slideIndex)}
+                    aria-pressed={isSelected}
+                    aria-label={`${isSelected ? 'Deselect' : 'Select'} slide ${slideIndex + 1}`}
+                    className={`flex h-6 w-6 items-center justify-center rounded border transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
+                        : 'border-[var(--border-strong)] bg-[var(--surface-card)] text-transparent hover:border-[var(--accent-primary)]'
+                    }`}
+                  >
+                    <Check className="h-3.5 w-3.5 stroke-[2.75]" aria-hidden="true" />
+                  </button>
                   <span className="font-mono-tabular text-xs font-semibold text-[var(--ink-primary)]">
                     #{slideIndex + 1}
                   </span>
@@ -215,7 +185,7 @@ export function SlideGrid({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0.5">
                   <button
                     type="button"
                     disabled={orderPos === 0}
@@ -234,8 +204,39 @@ export function SlideGrid({
                   >
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenLightbox(orderPos)}
+                    aria-label={`Inspect slide ${slideIndex + 1} full screen`}
+                    className="flex h-7 w-7 items-center justify-center rounded text-[var(--ink-secondary)] hover:bg-[var(--surface-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => onToggleSlide(slideIndex)}
+                className="relative w-full overflow-hidden bg-white text-left cursor-pointer"
+                style={{ aspectRatio: `${deck.metadata.aspectRatio}` }}
+                title={`Click to ${isSelected ? 'deselect' : 'select'} slide ${slideIndex + 1}`}
+              >
+                {thumb ? (
+                  <img
+                    src={thumb}
+                    alt={`Slide ${slideIndex + 1} preview`}
+                    className="h-full w-full object-contain"
+                    loading="lazy"
+                  />
+                ) : (
+                  <div className="skeleton-shimmer flex h-full w-full items-center justify-center">
+                    <span className="font-mono-tabular text-xs font-medium text-[var(--ink-muted)]">
+                      Rendering slide {slideIndex + 1}...
+                    </span>
+                  </div>
+                )}
+              </button>
             </article>
           );
         })}
